@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # install.sh — install smbmount on any Linux system
+#
+# Strategy: create a self-contained venv at /usr/local/lib/smbmount and place
+# a thin wrapper script at /usr/local/bin/smbmount so the user never has to
+# think about virtual environments.  This works on every distro regardless of
+# PEP 668 / externally-managed-environment restrictions.
 set -euo pipefail
+
+VENV_DIR="/usr/local/lib/smbmount"
+BIN_LINK="/usr/local/bin/smbmount"
 
 # ── Colour helpers ────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'
@@ -33,47 +41,43 @@ else
   elif command -v pacman  &>/dev/null; then pacman -S --noconfirm cifs-utils
   elif command -v zypper  &>/dev/null; then zypper install -y cifs-utils
   else
-    die "Could not detect package manager. Please install cifs-utils manually, then re-run this script."
+    die "Could not detect package manager. Please install cifs-utils manually, then re-run."
   fi
   success "cifs-utils installed."
 fi
 
-# ── Choose installer: pip, uv, or pipx ───────────────────────────────────────
-INSTALLER=""
-if python3 -m pip --version &>/dev/null 2>&1; then
-  INSTALLER="pip"
-elif command -v uv &>/dev/null; then
-  INSTALLER="uv"
-elif command -v pipx &>/dev/null; then
-  INSTALLER="pipx"
-else
-  info "pip not found — attempting to install…"
-  if   command -v apt-get &>/dev/null; then apt-get install -y python3-pip && INSTALLER="pip"
-  elif command -v dnf     &>/dev/null; then dnf install -y python3-pip && INSTALLER="pip"
-  elif command -v pacman  &>/dev/null; then pacman -S --noconfirm python-pip && INSTALLER="pip"
-  else
-    die "No Python package manager found (pip/uv/pipx). Please install python3-pip and re-run."
-  fi
-fi
-info "Using installer: ${INSTALLER}"
-
-# ── Install smbmount Python package ──────────────────────────────────────────
-info "Installing smbmount and its Python dependencies (rich, questionary)…"
-case "$INSTALLER" in
-  pip)  python3 -m pip install --upgrade . ;;
-  uv)   uv pip install --system . 2>/dev/null || uv pip install . ;;
-  pipx) pipx install . ;;
-esac
-success "smbmount installed."
-
-# ── Confirm binary is reachable ──────────────────────────────────────────────
-if command -v smbmount &>/dev/null; then
-  success "smbmount is ready — run it with: sudo smbmount"
-else
-  info "The 'smbmount' command may not be on your PATH yet."
-  info "You can also run it with:  sudo python3 -m smbmount.main"
+# ── Create isolated venv at /usr/local/lib/smbmount ──────────────────────────
+# Using a dedicated venv avoids every distro's PEP 668 / externally-managed
+# restrictions without requiring pip on the system Python.
+info "Creating isolated environment at ${VENV_DIR}…"
+if [[ -d "$VENV_DIR" ]]; then
+  info "Existing environment found — upgrading in place."
 fi
 
+# python3 -m venv is part of the stdlib; no extra tool needed
+python3 -m venv "$VENV_DIR"
+success "Virtual environment ready."
+
+# Ensure pip + wheel are up to date inside the venv
+"$VENV_DIR/bin/python3" -m pip install --quiet --upgrade pip wheel setuptools
+
+# ── Install smbmount into the venv ───────────────────────────────────────────
+info "Installing smbmount and dependencies (rich, questionary)…"
+"$VENV_DIR/bin/pip" install --quiet --upgrade .
+success "smbmount package installed."
+
+# ── Drop a wrapper script at /usr/local/bin/smbmount ─────────────────────────
+# The wrapper invokes the venv Python directly so the user never needs to
+# activate anything — just run 'sudo smbmount'.
+info "Installing command at ${BIN_LINK}…"
+cat > "$BIN_LINK" <<EOF
+#!/usr/bin/env bash
+exec "${VENV_DIR}/bin/python3" -m smbmount.main "\$@"
+EOF
+chmod 755 "$BIN_LINK"
+success "Command installed: ${BIN_LINK}"
+
+# ── Final check ───────────────────────────────────────────────────────────────
 echo ""
 echo -e "${BOLD}${GREEN}Installation complete!${RESET}"
 echo -e "Run ${BOLD}${CYAN}sudo smbmount${RESET} to get started."
