@@ -8,7 +8,7 @@ import questionary
 from questionary import Choice
 from rich.console import Console
 
-from .core.fstab import FstabManager
+from .core.fstab import AUTOMOUNT_OPTION, FstabManager
 from .core.mounter import (
     SMBMounter,
     check_cifs_utils,
@@ -180,7 +180,7 @@ def _wizard_add(mounter: SMBMounter) -> None:
 # ------------------------------------------------------------------ #
 
 def _wizard_toggle(fstab: FstabManager) -> None:
-    entries = fstab.get_smb_entries()
+    entries = fstab.get_managed_entries()
     if not entries:
         display.warning("No SMB shares configured yet.")
         return
@@ -231,7 +231,7 @@ def _wizard_toggle(fstab: FstabManager) -> None:
 # ------------------------------------------------------------------ #
 
 def _wizard_remove(mounter: SMBMounter, fstab: FstabManager) -> None:
-    entries = fstab.get_smb_entries()
+    entries = fstab.get_managed_entries()
     if not entries:
         display.warning("No SMB shares configured yet.")
         return
@@ -263,6 +263,39 @@ def _wizard_remove(mounter: SMBMounter, fstab: FstabManager) -> None:
 
 
 # ------------------------------------------------------------------ #
+# Legacy configuration repair                                         #
+# ------------------------------------------------------------------ #
+
+def _offer_boot_persistence_repair(mounter: SMBMounter) -> None:
+    entries = mounter.fstab.get_managed_entries_missing_option(
+        AUTOMOUNT_OPTION
+    )
+    if not entries:
+        return
+
+    count = len(entries)
+    noun = "share" if count == 1 else "shares"
+    display.warning(
+        f"Found {count} managed {noun} that may not become available after reboot."
+    )
+    if not prompts.confirm(
+        "Enable on-demand mounting after reboot? "
+        "A backup of /etc/fstab will be created.",
+        default=True,
+    ):
+        return
+
+    with console.status("[cyan]Updating boot persistence…[/cyan]", spinner="dots"):
+        ok, msg = mounter.repair_boot_persistence()
+
+    if ok:
+        display.success(msg)
+    else:
+        display.error(msg)
+    console.print()
+
+
+# ------------------------------------------------------------------ #
 # Main loop                                                            #
 # ------------------------------------------------------------------ #
 
@@ -277,8 +310,10 @@ def main() -> None:
     mounter = SMBMounter()
     fstab   = mounter.fstab
 
+    _offer_boot_persistence_repair(mounter)
+
     while True:
-        display.show_current_mounts(fstab.get_smb_entries())
+        display.show_current_mounts(fstab.get_managed_entries())
 
         action = questionary.select(
             "What would you like to do?",

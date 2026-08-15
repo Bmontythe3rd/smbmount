@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smbmount"
-version = "1.0.0"
+version = "1.1.0"
 description = "Easy SMB share mounter for Linux"
 readme = "README.md"
 license = { text = "MIT" }
@@ -31,6 +31,12 @@ classifiers = [
 dependencies = [
   "rich>=13.0.0",
   "questionary>=2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "build>=1.2.0",
+  "pytest>=8.0.0",
 ]
 
 [project.scripts]

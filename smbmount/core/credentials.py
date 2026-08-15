@@ -4,10 +4,15 @@ Credentials are written to /etc/samba/credentials/ with mode 600 (root-only read
 so plaintext passwords are never embedded in /etc/fstab.
 """
 
+import hashlib
 import os
+import re
 import stat
+import tempfile
 from pathlib import Path
 from typing import Optional
+
+from .validation import validate_credential, validate_host, validate_share
 
 CREDENTIALS_DIR = Path("/etc/samba/credentials")
 
@@ -20,9 +25,24 @@ def ensure_credentials_dir() -> None:
 
 
 def _safe_name(host: str, share: str) -> str:
-    """Build a filesystem-safe filename from host + share."""
+    """Build a readable, collision-resistant filename from host + share."""
     raw = f"{host}_{share}"
-    return raw.replace("/", "_").replace(" ", "_").replace("\\", "_").strip("_")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._-")[:64]
+    slug = slug or "share"
+    digest = hashlib.sha256(f"{host}\0{share}".encode()).hexdigest()[:16]
+    return f"{slug}-{digest}"
+
+
+def credential_contents(username: str, password: str, domain: str = "") -> str:
+    """Return mount.cifs credential-file content after validating each value."""
+    validate_credential("Username", username)
+    validate_credential("Password", password)
+    validate_credential("Domain", domain)
+
+    lines = [f"username={username}\n", f"password={password}\n"]
+    if domain:
+        lines.append(f"domain={domain}\n")
+    return "".join(lines)
 
 
 def save_credentials(
@@ -39,17 +59,25 @@ def save_credentials(
         password=...
         domain=...  (optional)
     """
+    host = validate_host(host)
+    share = validate_share(share)
+    contents = credential_contents(username, password, domain)
     ensure_credentials_dir()
 
     cred_file = CREDENTIALS_DIR / _safe_name(host, share)
-
-    lines = [f"username={username}\n", f"password={password}\n"]
-    if domain:
-        lines.append(f"domain={domain}\n")
-
-    cred_file.write_text("".join(lines))
-    os.chmod(cred_file, stat.S_IRUSR | stat.S_IWUSR)  # 600
-    os.chown(cred_file, 0, 0)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{cred_file.name}.", dir=CREDENTIALS_DIR)
+    tmp_file = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(contents)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_file, stat.S_IRUSR | stat.S_IWUSR)
+        os.chown(tmp_file, 0, 0)
+        os.replace(tmp_file, cred_file)
+    except Exception:
+        tmp_file.unlink(missing_ok=True)
+        raise
 
     return cred_file
 
@@ -59,6 +87,17 @@ def remove_credentials(host: str, share: str) -> bool:
     cred_file = CREDENTIALS_DIR / _safe_name(host, share)
     if cred_file.exists():
         cred_file.unlink()
+        return True
+    return False
+
+
+def remove_credentials_file(path: Path) -> bool:
+    """Delete a credential file only when it is directly managed by SMBMount."""
+    path = Path(path)
+    if path.parent != CREDENTIALS_DIR:
+        return False
+    if path.exists() or path.is_symlink():
+        path.unlink()
         return True
     return False
 

@@ -9,6 +9,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from .. import __version__
 from ..core.fstab import FstabEntry
 from ..core.mounter import is_mounted
 
@@ -47,7 +48,7 @@ class Display:
                 content,
                 border_style="bright_blue",
                 padding=(1, 6),
-                subtitle="[dim]v1.0.0[/dim]",
+                subtitle=f"[dim]v{__version__}[/dim]",
             )
         )
         self.console.print()

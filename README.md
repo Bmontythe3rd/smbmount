@@ -25,7 +25,8 @@ Mapping a Windows network share (`\\server\Documents`) on Linux traditionally me
 - **Interactive wizard** — step-by-step prompts for host, share, mount point, and credentials
 - **Secure credential storage** — passwords are written to `/etc/samba/credentials/` (mode `600`, root-only) and referenced by path in fstab — never stored in plaintext inside fstab itself
 - **Connection test** — optionally verifies the share is reachable and credentials are correct before saving anything
-- **Automatic fstab management** — adds `_netdev` and `nofail` flags so shares mount after the network comes up and don't block boot if the server is offline
+- **Private connection testing** — credentials are passed through a temporary mode-`600` file, never process arguments
+- **Automatic fstab management** — adds `_netdev`, `nofail`, and `x-systemd.automount` so shares mount on first access after boot without blocking boot if the server is offline
 - **Timestamped fstab backups** — a backup is created before every write so changes are always reversible
 - **Mount / Unmount** — toggle any configured share on or off without touching fstab
 - **Remove** — cleanly unmount, remove the fstab entry, and delete the credential file in one step
@@ -101,21 +102,21 @@ The wizard walks you through five steps:
 After confirmation, SMBMount:
 
 - Creates the mount point directory if it doesn't exist
-- Writes credentials to `/etc/samba/credentials/<host>_<share>` (mode `600`)
+- Writes credentials to a collision-resistant file under `/etc/samba/credentials/` (mode `600`)
 - Appends an fstab entry like:
 
   ```
-  //192.168.1.10/Documents  /mnt/documents  cifs  credentials=/etc/samba/credentials/192.168.1.10_Documents,uid=1000,gid=1000,iocharset=utf8,_netdev,nofail  0  0
+  //192.168.1.10/Documents  /mnt/documents  cifs  credentials=/etc/samba/credentials/192.168.1.10_Documents-2484be6f1997445b,uid=1000,gid=1000,iocharset=utf8,_netdev,nofail,x-systemd.automount  0  0
   ```
 
 - Mounts the share immediately (optional)
 
 ### fstab backup
 
-Every time SMBMount modifies `/etc/fstab` a backup is created at `/etc/fstab.backup.<YYYYMMDD_HHMMSS>`. To restore:
+Every time SMBMount modifies `/etc/fstab` a uniquely named backup is created at `/etc/fstab.backup.<YYYYMMDD_HHMMSS_microseconds>`. Writes use atomic replacement so an interrupted update cannot leave a partially written file. To restore:
 
 ```bash
-sudo cp /etc/fstab.backup.20260101_120000 /etc/fstab
+sudo cp /etc/fstab.backup.20260101_120000_000000 /etc/fstab
 sudo mount -a
 ```
 
@@ -126,6 +127,7 @@ sudo mount -a
 | Concern | How SMBMount addresses it |
 |---------|--------------------------|
 | Password exposure in fstab | Passwords are **never** written to fstab; only a path to the credential file is stored |
+| Password exposure in process lists | Connection tests use a temporary mode-`600` credential file instead of command-line passwords |
 | Credential file permissions | `/etc/samba/credentials/` is `700` (root only); each file is `600` |
 | Password echoing in terminal | `questionary.password()` masks input — nothing appears on screen |
 | fstab corruption | A timestamped backup is created before every write |
@@ -135,7 +137,7 @@ sudo mount -a
 
 ## Uninstalling a share
 
-Use the **Remove** option inside SMBMount — it unmounts the share, removes the fstab entry, and deletes the credential file.
+Use the **Remove** option inside SMBMount — it unmounts the share, removes the fstab entry, and deletes the credential file. SMBMount only lists and removes entries backed by its own credential directory; administrator-managed CIFS entries are left untouched.
 
 To fully uninstall the application:
 
@@ -160,7 +162,7 @@ SMBMount sets `uid` and `gid` from `SUDO_UID`/`SUDO_GID` automatically. If you i
 
 ### Share does not mount on boot
 
-The `_netdev` option tells systemd to wait for the network before mounting. If boot still fails, add `x-systemd.automount` to the options in fstab so the mount is deferred until first access.
+SMBMount configures systemd to mount shares on first access after boot. The first access may take a moment while the connection is established. Existing configurations created by older SMBMount versions are detected at startup; accept the repair prompt to add `x-systemd.automount` after creating an fstab backup.
 
 ### "mount error(13): Permission denied"
 
@@ -183,6 +185,8 @@ smbmount/
 │       ├── display.py       # Rich tables, panels, and status messages
 │       └── prompts.py       # questionary-based interactive prompts
 ├── pyproject.toml
+├── CHANGELOG.md
+├── tests/
 ├── install.sh
 ├── LICENSE
 └── README.md
@@ -199,6 +203,7 @@ git clone https://github.com/Bmontythe3rd/smbmount.git
 cd smbmount
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
+pytest
 ```
 
 ---

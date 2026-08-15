@@ -9,6 +9,13 @@ from typing import List, Optional
 import questionary
 from questionary import Choice, Style
 
+from ..core.validation import (
+    validate_credential,
+    validate_host,
+    validate_mount_point,
+    validate_share,
+)
+
 # ------------------------------------------------------------------ #
 # Style — matches the rest of the UI's cyan/blue palette              #
 # ------------------------------------------------------------------ #
@@ -25,6 +32,21 @@ QSTYLE = Style([
 ])
 
 
+def _validator(validate):
+    def wrapped(value):
+        try:
+            validate(value)
+            return True
+        except ValueError as exc:
+            return str(exc)
+
+    return wrapped
+
+
+def _credential_validator(label: str):
+    return _validator(lambda value: validate_credential(label, value))
+
+
 # ------------------------------------------------------------------ #
 # Individual prompt helpers                                            #
 # ------------------------------------------------------------------ #
@@ -34,7 +56,7 @@ def ask_host() -> Optional[str]:
         "IP address or hostname of the SMB server:",
         instruction="e.g. 192.168.1.100  or  fileserver.local",
         style=QSTYLE,
-        validate=lambda v: bool(v.strip()) or "Please enter a host.",
+        validate=_validator(validate_host),
     ).ask()
 
 
@@ -43,7 +65,7 @@ def ask_share() -> Optional[str]:
         "Share name:",
         instruction="e.g. Documents  or  Media",
         style=QSTYLE,
-        validate=lambda v: bool(v.strip()) or "Please enter a share name.",
+        validate=_validator(validate_share),
     ).ask()
 
 
@@ -53,7 +75,7 @@ def ask_mount_point(suggested: str) -> Optional[str]:
         default=suggested,
         instruction="Directory where the share will appear",
         style=QSTYLE,
-        validate=lambda v: bool(v.strip()) or "Please enter a path.",
+        validate=_validator(validate_mount_point),
     ).ask()
 
 
@@ -62,6 +84,7 @@ def ask_username() -> Optional[str]:
         "Username:",
         instruction="Leave blank for guest / anonymous access",
         style=QSTYLE,
+        validate=_credential_validator("Username"),
     ).ask()
 
 
@@ -70,6 +93,7 @@ def ask_password() -> Optional[str]:
     return questionary.password(
         "Password:",
         style=QSTYLE,
+        validate=_credential_validator("Password"),
     ).ask()
 
 
@@ -78,6 +102,7 @@ def ask_domain() -> Optional[str]:
         "Domain (optional):",
         instruction="Leave blank if not on a Windows Active Directory domain",
         style=QSTYLE,
+        validate=_credential_validator("Domain"),
     ).ask()
 
 
